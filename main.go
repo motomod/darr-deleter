@@ -17,21 +17,10 @@ func main() {
 
 	sonarrURL := os.Getenv("SONARR_URL")
 	sonarrAPIKey := os.Getenv("SONARR_API_KEY")
+	sonarrStoragePath := os.Getenv("SONARR_STORAGE_PATH")
 	radarrURL := os.Getenv("RADARR_URL")
 	radarrAPIKey := os.Getenv("RADARR_API_KEY")
-	storagePath := os.Getenv("STORAGE_PATH")
-
-	// Validate required configuration
-	if storagePath == "" {
-		fmt.Fprintln(os.Stderr, "Error: STORAGE_PATH is required")
-		os.Exit(1)
-	}
-
-	// Check if storage path exists
-	if _, err := os.Stat(storagePath); os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "Error: Storage path does not exist: %s\n", storagePath)
-		os.Exit(1)
-	}
+	radarrStoragePath := os.Getenv("RADARR_STORAGE_PATH")
 
 	// Initialize clients (can be nil if not configured)
 	var sonarrClient *SonarrClient
@@ -52,9 +41,33 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Validate storage paths based on which clients are configured
+	if sonarrClient != nil && sonarrStoragePath == "" {
+		fmt.Fprintln(os.Stderr, "Error: SONARR_STORAGE_PATH is required when Sonarr is configured")
+		os.Exit(1)
+	}
+	if radarrClient != nil && radarrStoragePath == "" {
+		fmt.Fprintln(os.Stderr, "Error: RADARR_STORAGE_PATH is required when Radarr is configured")
+		os.Exit(1)
+	}
+
+	// Check if storage paths exist
+	if sonarrClient != nil {
+		if _, err := os.Stat(sonarrStoragePath); os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "Error: Sonarr storage path does not exist: %s\n", sonarrStoragePath)
+			os.Exit(1)
+		}
+	}
+	if radarrClient != nil {
+		if _, err := os.Stat(radarrStoragePath); os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "Error: Radarr storage path does not exist: %s\n", radarrStoragePath)
+			os.Exit(1)
+		}
+	}
+
 	// Get managed paths
 	fmt.Println("\nFetching managed series/movies from Sonarr/Radarr...")
-	managedPaths, err := GetManagedPaths(sonarrClient, radarrClient, storagePath)
+	managedPaths, err := GetManagedPaths(sonarrClient, radarrClient)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -62,22 +75,37 @@ func main() {
 
 	fmt.Printf("Found %d managed paths\n", len(managedPaths))
 
-	// Find unmanaged directories
-	fmt.Println("\nScanning storage directory for unmanaged folders...")
-	unmanaged, err := FindUnmanagedDirectories(storagePath, managedPaths)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	// Find unmanaged directories for each storage path
+	var allUnmanaged []string
+	
+	if sonarrClient != nil {
+		fmt.Printf("\nScanning Sonarr storage directory: %s\n", sonarrStoragePath)
+		unmanaged, err := FindUnmanagedDirectories(sonarrStoragePath, managedPaths)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error scanning Sonarr storage: %v\n", err)
+			os.Exit(1)
+		}
+		allUnmanaged = append(allUnmanaged, unmanaged...)
+	}
+	
+	if radarrClient != nil {
+		fmt.Printf("Scanning Radarr storage directory: %s\n", radarrStoragePath)
+		unmanaged, err := FindUnmanagedDirectories(radarrStoragePath, managedPaths)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error scanning Radarr storage: %v\n", err)
+			os.Exit(1)
+		}
+		allUnmanaged = append(allUnmanaged, unmanaged...)
 	}
 
-	if len(unmanaged) == 0 {
+	if len(allUnmanaged) == 0 {
 		fmt.Println("\n✓ No unmanaged directories found. Everything is managed by Sonarr/Radarr.")
 		return
 	}
 
 	// Display unmanaged directories
-	fmt.Printf("\nFound %d unmanaged directory(ies):\n\n", len(unmanaged))
-	for i, dir := range unmanaged {
+	fmt.Printf("\nFound %d unmanaged directory(ies):\n\n", len(allUnmanaged))
+	for i, dir := range allUnmanaged {
 		fmt.Printf("  %d. %s\n", i+1, dir)
 	}
 
@@ -100,7 +128,7 @@ func main() {
 	fmt.Println("\nDeleting unmanaged directories...")
 	var deleted, failed int
 
-	for _, dir := range unmanaged {
+	for _, dir := range allUnmanaged {
 		fmt.Printf("Deleting: %s\n", dir)
 		if err := os.RemoveAll(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "  ✗ Failed to delete %s: %v\n", dir, err)

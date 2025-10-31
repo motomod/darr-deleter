@@ -143,7 +143,7 @@ func (c *RadarrClient) GetMovies() ([]RadarrMovie, error) {
 	return movies, nil
 }
 
-func GetManagedPaths(sonarrClient *SonarrClient, radarrClient *RadarrClient, storagePath string) (map[string]bool, error) {
+func GetManagedPaths(sonarrClient *SonarrClient, radarrClient *RadarrClient) (map[string]bool, error) {
 	managedPaths := make(map[string]bool)
 
 	// Get Sonarr series paths
